@@ -1,4 +1,3 @@
-[gager.txt](https://github.com/user-attachments/files/35595028/gager.txt)
 -- ============================================================================
 -- SCRIPT NI PIDOT [DEL] — GAGER V2 (7-PART MODULAR ARCHITECTURE)
 -- Tabs: [Farm] [TP] [Char] [Tools] [Extras]
