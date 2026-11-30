@@ -3,6 +3,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Lighting = game:GetService("Lighting")
 local VirtualUser = game:GetService("VirtualUser")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CoreGui = game:GetService("CoreGui")
 
 local lp = Players.LocalPlayer
@@ -19,6 +20,63 @@ local function destroyOldGui(name)
 end
 
 destroyOldGui("ScriptNiPidot_GagerV2")
+
+local DieselSteelCodes = {
+	"Muffler",
+	"88 Likes",
+	"90 Boosts",
+	"100 Boosts",
+	"110 Boosts",
+	"120 Boosts",
+	"08/12/2026",
+	"VOTEKICK",
+	"08/08/2026",
+	"NITRO",
+	"Oplan Paldo",
+	"kmjsdns",
+	"xltrelease",
+	"cadez_is_best",
+	"3.8k",
+	"dawg",
+	"60K",
+	"Spawn Bug",
+	"fk",
+	"Milwaukee",
+	"2026",
+	"compensation",
+	"PHASE2",
+	"TY",
+	"PATIENCE",
+	"GIFTING",
+	"BUGFIX",
+	"BUGCOMPENSATION",
+	"tres",
+	"KAMOTE",
+	"HAPPY25MVISITS",
+	"BERMONTHS2025",
+	"HAPPYXMAS2025",
+	"CADEZ",
+	"JAMBOHATDOGKAYAMOBATO",
+	"AoiTheInvestor",
+	"MERVIN#1",
+	"JAMDELABUSE",
+	"HIROMI",
+	"TEX",
+	"WHOSEVIL?",
+	"SUB2BOYIMBO",
+	"SUB2DAVEFROMPH",
+	"SIOPASH",
+	"PARZIGAMING",
+	"PISO",
+	"DNSxMNLR21",
+	"SWEETPOTATOLOVER",
+	"PLSMONEY",
+	"DNSNUMBAWAN",
+	"BIGUPDATE!",
+	"BOSSREI",
+	"HAPPY20MVISITS",
+	"HAPPY10MVISITS",
+}
 
 local FareTable = {
 	{
@@ -136,6 +194,8 @@ local fullBrightEnabled = false
 local xrayEnabled = false
 local antiAfkEnabled = true
 local npcChamsEnabled = false
+local guiTransparentEnabled = false
+local guiTransparencyAmount = 0.42
 
 local autoFarmEnabled = false
 local farmModes = { "Route Loop", "Drop-off Loop", "Store & Gas Loop" }
@@ -167,6 +227,8 @@ local toggleRefreshers = {}
 local chamsMap = {}
 local savedLightingProps = nil
 local xrayTransparencyMap = {}
+local baseGuiTransparencies = {}
+local isRedeemingCodes = false
 
 local function getCharParts()
 	local char = lp.Character
@@ -289,7 +351,7 @@ local statusStroke = Instance.new("UIStroke", statusLbl)
 statusStroke.Color = borderSubtle
 statusStroke.Thickness = 1
 
-local tabNames = { "Farming", "Teleport", "Character", "Utilities", "Extras" }
+local tabNames = { "Farming", "Teleport", "Character", "Utilities", "Settings" }
 local tabHolder = Instance.new("Frame")
 tabHolder.Size = UDim2.new(1, -20, 0, 30)
 tabHolder.Position = UDim2.fromOffset(10, 76)
@@ -298,6 +360,33 @@ tabHolder.Parent = main
 
 local tabButtons = {}
 local tabPages = {}
+
+local function registerTransparencyTargets()
+	for _, obj in ipairs(main:GetDescendants()) do
+		if obj:IsA("GuiObject") and baseGuiTransparencies[obj] == nil then
+			baseGuiTransparencies[obj] = {
+				bg = obj.BackgroundTransparency,
+				txt = obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox"),
+			}
+		end
+	end
+end
+
+local function applyGuiTransparency(enabled)
+	guiTransparentEnabled = enabled
+	registerTransparencyTargets()
+	for obj, info in pairs(baseGuiTransparencies) do
+		if obj and obj.Parent then
+			if enabled then
+				obj.BackgroundTransparency = math.clamp(math.max(info.bg, guiTransparencyAmount), 0, 0.92)
+			else
+				obj.BackgroundTransparency = info.bg
+			end
+		else
+			baseGuiTransparencies[obj] = nil
+		end
+	end
+end
 
 local function selectTab(name)
 	for tName, page in pairs(tabPages) do
@@ -308,6 +397,11 @@ local function selectTab(name)
 			btn.BackgroundColor3 = active and accentRed or bgCard
 			btn.TextColor3 = active and fgWhite or fgMuted
 		end
+	end
+	if guiTransparentEnabled then
+		task.defer(function()
+			applyGuiTransparency(true)
+		end)
 	end
 end
 
@@ -578,6 +672,20 @@ local function teleportToPos(targetVec, labelText)
 	statusLbl.Text = "TP -> " .. tostring(labelText or "Coord")
 end
 
+local function teleportToTargetPlayer(targetPlr)
+	if not targetPlr or targetPlr == lp then
+		statusLbl.Text = "Select another player to teleport to"
+		return
+	end
+	local targetChar = targetPlr.Character
+	local targetHrp = targetChar and (targetChar:FindFirstChild("HumanoidRootPart") or targetChar:FindFirstChild("Torso") or targetChar:FindFirstChild("UpperTorso"))
+	if not targetHrp then
+		statusLbl.Text = "Target player character not available"
+		return
+	end
+	teleportToPos(targetHrp.Position + Vector3.new(0, 2, 3), "Player: " .. targetPlr.DisplayName)
+end
+
 local function tpJeepToPlayer()
 	local char, hrp, hum = getCharParts()
 	local jeep, seat = findPlayerJeep()
@@ -623,6 +731,84 @@ local function tpPlayerToJeep()
 		end)
 	end
 	statusLbl.Text = "TP -> Jeep"
+end
+
+local function redeemAllDieselSteelCodes()
+	if isRedeemingCodes then
+		statusLbl.Text = "Already redeeming codes..."
+		return
+	end
+	isRedeemingCodes = true
+	statusLbl.Text = "Redeeming " .. tostring(#DieselSteelCodes) .. " codes..."
+
+	task.spawn(function()
+		local remotes = {}
+		for _, container in ipairs({ ReplicatedStorage, lp:FindFirstChildOfClass("PlayerGui") }) do
+			if container then
+				for _, d in ipairs(container:GetDescendants()) do
+					if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then
+						local lname = string.lower(d.Name)
+						if lname:find("code") or lname:find("redeem") or lname:find("promocode") then
+							table.insert(remotes, d)
+						end
+					end
+				end
+			end
+		end
+
+		local textBoxes = {}
+		local redeemButtons = {}
+		local pg = lp:FindFirstChildOfClass("PlayerGui")
+		if pg then
+			for _, d in ipairs(pg:GetDescendants()) do
+				if not d:IsDescendantOf(sg) then
+					if d:IsA("TextBox") then
+						table.insert(textBoxes, d)
+					elseif d:IsA("TextButton") or d:IsA("ImageButton") then
+						local btxt = d:IsA("TextButton") and string.lower(d.Text or "") or string.lower(d.Name)
+						if btxt:find("redeem") or btxt:find("claim") or string.lower(d.Name):find("redeem") then
+							table.insert(redeemButtons, d)
+						end
+					end
+				end
+			end
+		end
+
+		for i, code in ipairs(DieselSteelCodes) do
+			statusLbl.Text = string.format("Redeeming [%d/%d]: %s", i, #DieselSteelCodes, code)
+
+			for _, rem in ipairs(remotes) do
+				pcall(function()
+					if rem:IsA("RemoteEvent") then
+						rem:FireServer(code)
+					elseif rem:IsA("RemoteFunction") then
+						rem:InvokeServer(code)
+					end
+				end)
+			end
+
+			for _, tb in ipairs(textBoxes) do
+				pcall(function()
+					tb.Text = code
+				end)
+			end
+
+			for _, btn in ipairs(redeemButtons) do
+				pcall(function()
+					if btn:IsA("TextButton") then
+						for _, conn in ipairs(getconnections and getconnections(btn.MouseButton1Click) or {}) do
+							conn:Fire()
+						end
+					end
+				end)
+			end
+
+			task.wait(0.22)
+		end
+
+		isRedeemingCodes = false
+		statusLbl.Text = "Finished attempting " .. tostring(#DieselSteelCodes) .. " codes"
+	end)
 end
 
 local function cleanupAll()
@@ -1043,7 +1229,6 @@ end)
 discountToggleBtn = makeBtn(farmPage, "Discounted (Senior/Student): NO", function()
 	isDiscounted = not isDiscounted
 	if manualFareOverride ~= nil then
-		-- If user typed a custom fare, clear manual override so table regular/discount fare applies
 		manualFareOverride = nil
 	end
 	refreshSukliCalculator()
@@ -1199,8 +1384,102 @@ task.spawn(function()
 	end
 end)
 
--- 2. TELEPORT TAB (BY AREA + TP JEEP + TP TO JEEP)
+-- 2. TELEPORT TAB (PLAYER TP + JEEP TP + BY AREA)
 local tpPage = tabPages["Teleport"]
+makeSection(tpPage, "Teleport to Player")
+
+local selectedTargetPlayer = nil
+local playerTpBtn
+local cyclePlayerBtn
+
+local function getOtherPlayers()
+	local list = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= lp then
+			table.insert(list, plr)
+		end
+	end
+	return list
+end
+
+local function refreshPlayerTpUi()
+	local others = getOtherPlayers()
+	if #others == 0 then
+		selectedTargetPlayer = nil
+		if cyclePlayerBtn then
+			cyclePlayerBtn.Text = "Target Player: None in Server"
+		end
+		if playerTpBtn then
+			playerTpBtn.Text = "TP to Player (No Players)"
+		end
+		return
+	end
+	local found = false
+	for _, plr in ipairs(others) do
+		if plr == selectedTargetPlayer then
+			found = true
+			break
+		end
+	end
+	if not found then
+		selectedTargetPlayer = others[1]
+	end
+	if cyclePlayerBtn then
+		cyclePlayerBtn.Text = "Target: " .. selectedTargetPlayer.DisplayName .. " (@" .. selectedTargetPlayer.Name .. ")"
+	end
+	if playerTpBtn then
+		playerTpBtn.Text = "TP to Player: " .. selectedTargetPlayer.DisplayName
+	end
+end
+
+cyclePlayerBtn = makeBtn(tpPage, "Target: None", function()
+	local others = getOtherPlayers()
+	if #others == 0 then
+		refreshPlayerTpUi()
+		return
+	end
+	local curIdx = 0
+	for i, plr in ipairs(others) do
+		if plr == selectedTargetPlayer then
+			curIdx = i
+			break
+		end
+	end
+	selectedTargetPlayer = others[(curIdx % #others) + 1]
+	refreshPlayerTpUi()
+end)
+
+playerTpBtn = makeBtn(tpPage, "TP to Player", function()
+	refreshPlayerTpUi()
+	teleportToTargetPlayer(selectedTargetPlayer)
+end)
+
+makeInputRow(tpPage, "Player name or display name", "Find & TP", function(queryStr)
+	local clean = string.lower((queryStr or ""):match("^%s*(.-)%s*$") or "")
+	if clean == "" then
+		refreshPlayerTpUi()
+		teleportToTargetPlayer(selectedTargetPlayer)
+		return
+	end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= lp then
+			local uname = string.lower(plr.Name)
+			local dname = string.lower(plr.DisplayName)
+			if uname:find(clean, 1, true) or dname:find(clean, 1, true) then
+				selectedTargetPlayer = plr
+				refreshPlayerTpUi()
+				teleportToTargetPlayer(plr)
+				return
+			end
+		end
+	end
+	statusLbl.Text = "No matching player found: " .. queryStr
+end)
+
+Players.PlayerAdded:Connect(refreshPlayerTpUi)
+Players.PlayerRemoving:Connect(refreshPlayerTpUi)
+refreshPlayerTpUi()
+
 makeSection(tpPage, "Jeep Teleport")
 makeBtn(tpPage, "TP Jeep (Bring Jeep to You)", tpJeepToPlayer)
 makeBtn(tpPage, "TP to Jeep (Teleport to Jeep)", tpPlayerToJeep)
@@ -1421,10 +1700,35 @@ end, function()
 	end
 end)
 
--- 5. EXTRAS TAB (NO WEAPONS — POSITION & OVERLAY TOOLS)
-local extraPage = tabPages["Extras"]
-makeSection(extraPage, "Position & Overlay")
-makeBtn(extraPage, "Copy Current Position", function()
+-- 5. SETTINGS TAB (TRANSPARENCY TOGGLE, REDEEM ALL CODES, POSITION & OVERLAY)
+local settingsPage = tabPages["Settings"]
+makeSection(settingsPage, "GUI Transparency")
+
+makeSimpleToggleBtn(settingsPage, function()
+	return "GUI Transparency: " .. (guiTransparentEnabled and "ON" or "OFF")
+end, function()
+	applyGuiTransparency(not guiTransparentEnabled)
+	statusLbl.Text = "GUI Transparency: " .. (guiTransparentEnabled and "ON" or "OFF")
+end)
+
+makeInputRow(settingsPage, "Opacity 0.1 - 0.85 (e.g. 0.45)", "Set Alpha", function(valStr)
+	local n = tonumber(valStr)
+	if n then
+		guiTransparencyAmount = math.clamp(n, 0.05, 0.85)
+		if guiTransparentEnabled then
+			applyGuiTransparency(true)
+		end
+		statusLbl.Text = string.format("GUI Transparency Level: %.2f", guiTransparencyAmount)
+	else
+		statusLbl.Text = "Enter a number between 0.05 and 0.85"
+	end
+end)
+
+makeSection(settingsPage, "Diesel n' Steel Codes")
+makeBtn(settingsPage, "Redeem All Codes (" .. tostring(#DieselSteelCodes) .. " Codes)", redeemAllDieselSteelCodes)
+
+makeSection(settingsPage, "Position & Overlay")
+makeBtn(settingsPage, "Copy Current Position", function()
 	local _, hrp = getCharParts()
 	if not hrp then
 		statusLbl.Text = "No character"
@@ -1440,14 +1744,15 @@ makeBtn(extraPage, "Copy Current Position", function()
 	end
 end)
 
-makeBtn(extraPage, "Hide GUI (Press Delete)", function()
+makeBtn(settingsPage, "Hide GUI (Press Delete)", function()
 	main.Visible = false
 	statusLbl.Text = "GUI Hidden (Press Delete)"
 end)
 
-makeBtn(extraPage, "Destroy Script (X)", cleanupAll)
+makeBtn(settingsPage, "Destroy Script (X)", cleanupAll)
 
 selectTab("Farming")
+registerTransparencyTargets()
 
 stepConn = RunService.Stepped:Connect(function()
 	if noclipEnabled then
