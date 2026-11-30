@@ -2,12 +2,10 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Lighting = game:GetService("Lighting")
-local Debris = game:GetService("Debris")
 local VirtualUser = game:GetService("VirtualUser")
 local CoreGui = game:GetService("CoreGui")
 
 local lp = Players.LocalPlayer
-local mouse = lp:GetMouse()
 local guiParent = (gethui and gethui()) or CoreGui
 
 local function destroyOldGui(name)
@@ -22,15 +20,49 @@ end
 
 destroyOldGui("ScriptNiPidot_GagerV2")
 
-local WeaponAssetRefs = {
-	["Desert Eagle"] = "17767820926",
-	["AWM"] = "5619667753",
-	["Barrett"] = "13623688685",
-	["M4A1"] = "71972889848540",
-	["AK47"] = "1296377451",
-	["EVO"] = "12355648133",
-	["Karambit"] = "10363483880",
-	["Goldfist"] = "GoldenFist_Visual",
+local FareTable = {
+	{
+		route = "BULAKAN-BALAGTAS",
+		destinations = {
+			{ name = "Bulakan-Matungao", reg = 14, disc = 12 },
+			{ name = "Bulakan-Panginay Guiguinto", reg = 14, disc = 12 },
+			{ name = "Bulakan-Panginay Balagtas", reg = 14, disc = 12 },
+			{ name = "Bulakan-Wawa", reg = 16, disc = 14 },
+		},
+	},
+	{
+		route = "BULAKAN-GUIGUINTO",
+		destinations = {
+			{ name = "Bulakan-Matungao", reg = 14, disc = 12 },
+			{ name = "Bulakan-MacArthur Highway", reg = 14, disc = 12 },
+			{ name = "Bulakan-BSU", reg = 14, disc = 12 },
+			{ name = "Bulakan-Tuktukan", reg = 14, disc = 12 },
+		},
+	},
+	{
+		route = "BULAKAN-VIA ATLAG-MALOLOS",
+		destinations = {
+			{ name = "Maysantol/San Nicolas/Pitpitan", reg = 14, disc = 12 },
+			{ name = "Mambog", reg = 16, disc = 14 },
+			{ name = "Matimbo", reg = 18, disc = 16 },
+			{ name = "Panasahan", reg = 20, disc = 18 },
+			{ name = "Bagna", reg = 22, disc = 20 },
+			{ name = "Atlag", reg = 24, disc = 22 },
+			{ name = "San Juan/Sto. Rosario", reg = 26, disc = 24 },
+		},
+	},
+	{
+		route = "MALOLOS VIA ATLAG-BULAKAN",
+		destinations = {
+			{ name = "Atlag/Bagna/Panasahan", reg = 14, disc = 12 },
+			{ name = "Matimbo", reg = 16, disc = 14 },
+			{ name = "Mambog", reg = 18, disc = 16 },
+			{ name = "Pitpitan", reg = 20, disc = 18 },
+			{ name = "San Nicolas", reg = 22, disc = 20 },
+			{ name = "Maysantol", reg = 24, disc = 22 },
+			{ name = "Bagumbayan/San Jose", reg = 26, disc = 24 },
+		},
+	},
 }
 
 local AreaTeleports = {
@@ -89,9 +121,6 @@ local fgWhite = Color3.fromRGB(245, 245, 248)
 local fgMuted = Color3.fromRGB(165, 165, 174)
 local accentRed = Color3.fromRGB(215, 38, 56)
 local borderSubtle = Color3.fromRGB(55, 55, 62)
-local bulletYellow = Color3.fromRGB(255, 232, 55)
-local goldMetal = Color3.fromRGB(235, 182, 48)
-local goldHighlight = Color3.fromRGB(255, 224, 110)
 
 local walkSpeedVal = 16
 local jumpPowerVal = 50
@@ -111,7 +140,16 @@ local npcChamsEnabled = false
 local autoFarmEnabled = false
 local farmModes = { "Route Loop", "Drop-off Loop", "Store & Gas Loop" }
 local farmModeIndex = 1
+
+-- Sukli Calculator & Session Counter State
+local selectedRouteIdx = 1
+local selectedDestIdx = 1
+local manualFareOverride = nil
+local isDiscounted = false
+local paxCount = 1
+local paidAmount = 20
 local sukliCount = 0
+local totalSukliGiven = 0
 
 local keybinds = {
 	speed = nil,
@@ -319,13 +357,6 @@ local inputConn
 local chamsScanConn
 local afkConn
 local sukliGuiConn
-local sukliLblRef
-
-local function updateSukliLabel()
-	if sukliLblRef then
-		sukliLblRef.Text = "Sukli Counter: " .. tostring(sukliCount)
-	end
-end
 
 local function isPassengerModel(model)
 	local n = string.lower(model.Name)
@@ -594,183 +625,6 @@ local function tpPlayerToJeep()
 	statusLbl.Text = "TP -> Jeep"
 end
 
-local function spawnYellowTracer(originPos, targetPos)
-	local dist = (targetPos - originPos).Magnitude
-	if dist < 0.2 then return end
-	local tracer = Instance.new("Part")
-	tracer.Name = "PidotYellowTracer"
-	tracer.Anchored = true
-	tracer.CanCollide = false
-	tracer.Material = Enum.Material.Neon
-	tracer.Color = bulletYellow
-	tracer.Size = Vector3.new(0.12, 0.12, math.min(dist, 250))
-	tracer.CFrame = CFrame.lookAt(originPos, targetPos) * CFrame.new(0, 0, -tracer.Size.Z * 0.5)
-	tracer.Parent = workspace
-	Debris:AddItem(tracer, 0.08)
-end
-
-local function applyMeleeHit(originPos, lookDir, range, damage, weaponName)
-	local rayParams = RaycastParams.new()
-	rayParams.FilterType = Enum.RaycastFilterType.Exclude
-	rayParams.FilterDescendantsInstances = { lp.Character }
-	local hitRes = workspace:Raycast(originPos, lookDir.Unit * range, rayParams)
-	if hitRes and hitRes.Instance and hitRes.Instance.Parent then
-		local targetHum = hitRes.Instance.Parent:FindFirstChildOfClass("Humanoid")
-			or (hitRes.Instance.Parent.Parent and hitRes.Instance.Parent.Parent:FindFirstChildOfClass("Humanoid"))
-		if targetHum and targetHum.Parent ~= lp.Character then
-			targetHum:TakeDamage(damage)
-			statusLbl.Text = weaponName .. " hit " .. tostring(targetHum.Parent.Name)
-		end
-	end
-end
-
-local function buildWeaponTool(weaponName, config)
-	local existing = lp.Backpack:FindFirstChild(weaponName)
-	if existing then existing:Destroy() end
-	local char = lp.Character
-	local equipped = char and char:FindFirstChild(weaponName)
-	if equipped then equipped:Destroy() end
-
-	local tool = Instance.new("Tool")
-	tool.Name = weaponName
-	tool.RequiresHandle = true
-	tool.CanBeDropped = false
-	tool.Grip = config.grip or CFrame.new(0, 0, -0.35)
-
-	local handle = Instance.new("Part")
-	handle.Name = "Handle"
-	handle.Size = config.handleSize
-	handle.Material = Enum.Material.Metal
-	handle.Color = config.isGold and goldMetal or Color3.fromRGB(22, 22, 26)
-	handle.Parent = tool
-
-	if config.isGold then
-		local shine = Instance.new("PointLight")
-		shine.Color = goldHighlight
-		shine.Range = 5
-		shine.Brightness = 1.2
-		shine.Parent = handle
-
-		local knuckle1 = Instance.new("Part")
-		knuckle1.Name = "GoldKnuckleUpper"
-		knuckle1.Size = Vector3.new(0.42, 0.2, 0.42)
-		knuckle1.Material = Enum.Material.SmoothPlastic
-		knuckle1.Color = goldHighlight
-		knuckle1.Parent = tool
-		local k1w = Instance.new("WeldConstraint")
-		k1w.Part0 = handle
-		k1w.Part1 = knuckle1
-		k1w.Parent = knuckle1
-		knuckle1.CFrame = handle.CFrame * CFrame.new(0, 0.24, -0.14)
-
-		local knuckle2 = Instance.new("Part")
-		knuckle2.Name = "GoldKnuckleLower"
-		knuckle2.Size = Vector3.new(0.4, 0.2, 0.4)
-		knuckle2.Material = Enum.Material.SmoothPlastic
-		knuckle2.Color = goldMetal
-		knuckle2.Parent = tool
-		local k2w = Instance.new("WeldConstraint")
-		k2w.Part0 = handle
-		k2w.Part1 = knuckle2
-		k2w.Parent = knuckle2
-		knuckle2.CFrame = handle.CFrame * CFrame.new(0, -0.22, -0.14)
-	else
-		local barrel = Instance.new("Part")
-		barrel.Name = "Barrel"
-		barrel.Size = config.barrelSize
-		barrel.Material = Enum.Material.Metal
-		barrel.Color = config.isBlade and Color3.fromRGB(185, 190, 200) or Color3.fromRGB(42, 42, 48)
-		barrel.Parent = tool
-
-		local bWeld = Instance.new("WeldConstraint")
-		bWeld.Part0 = handle
-		bWeld.Part1 = barrel
-		bWeld.Parent = barrel
-		barrel.CFrame = handle.CFrame * config.barrelOffset
-
-		local trim = Instance.new("Part")
-		trim.Name = "AccentTrim"
-		trim.Size = config.trimSize
-		trim.Material = Enum.Material.Neon
-		trim.Color = accentRed
-		trim.Parent = tool
-
-		local tWeld = Instance.new("WeldConstraint")
-		tWeld.Part0 = handle
-		tWeld.Part1 = trim
-		tWeld.Parent = trim
-		trim.CFrame = handle.CFrame * config.trimOffset
-	end
-
-	local refVal = WeaponAssetRefs[weaponName]
-	local numericId = refVal and tostring(refVal):match("^%d+$")
-	if numericId then
-		local dec = Instance.new("Decal")
-		dec.Texture = "rbxassetid://" .. numericId
-		dec.Face = Enum.NormalId.Right
-		dec.Parent = handle
-	end
-
-	local ammo = config.magSize or 1
-	local cooldown = false
-
-	tool.Activated:Connect(function()
-		if cooldown then return end
-		if config.isMelee then
-			cooldown = true
-			handle.CFrame = handle.CFrame * CFrame.Angles(math.rad(-25), 0, 0)
-			local _, hrp = getCharParts()
-			local origin = hrp and hrp.Position or handle.Position
-			local dir = (mouse and mouse.Hit and (mouse.Hit.Position - origin).Unit) or (hrp and hrp.CFrame.LookVector) or Vector3.new(0, 0, -1)
-			applyMeleeHit(origin, dir, config.range or 7, config.damage or 45, weaponName)
-			task.wait(config.fireDelay or 0.25)
-			cooldown = false
-			return
-		end
-
-		if ammo <= 0 then
-			statusLbl.Text = weaponName .. " empty (re-equip to reload)"
-			return
-		end
-
-		cooldown = true
-		ammo = ammo - 1
-
-		local originPart = tool:FindFirstChild("Barrel") or handle
-		local muzzlePos = originPart.Position + (originPart.CFrame.LookVector * (originPart.Size.Z * 0.5 + 0.2))
-		local aimPos = (mouse and mouse.Hit and mouse.Hit.Position) or (muzzlePos + originPart.CFrame.LookVector * 120)
-		local dir = aimPos - muzzlePos
-		if dir.Magnitude < 0.01 then
-			dir = originPart.CFrame.LookVector * 120
-		else
-			dir = dir.Unit * math.min(dir.Magnitude, config.range)
-		end
-
-		local rayParams = RaycastParams.new()
-		rayParams.FilterType = Enum.RaycastFilterType.Exclude
-		rayParams.FilterDescendantsInstances = { lp.Character, tool }
-
-		local hitRes = workspace:Raycast(muzzlePos, dir, rayParams)
-		local endPos = hitRes and hitRes.Position or (muzzlePos + dir)
-		spawnYellowTracer(muzzlePos, endPos)
-
-		if hitRes and hitRes.Instance and hitRes.Instance.Parent then
-			local targetHum = hitRes.Instance.Parent:FindFirstChildOfClass("Humanoid")
-				or (hitRes.Instance.Parent.Parent and hitRes.Instance.Parent.Parent:FindFirstChildOfClass("Humanoid"))
-			if targetHum and targetHum.Parent ~= lp.Character then
-				targetHum:TakeDamage(config.damage)
-			end
-		end
-
-		statusLbl.Text = string.format("%s  |  Ammo: %d/%d", weaponName, ammo, config.magSize)
-		task.wait(config.fireDelay)
-		cooldown = false
-	end)
-
-	tool.Parent = lp.Backpack
-	statusLbl.Text = "Equipped " .. weaponName .. (config.isMelee and " (Melee)" or " (Yellow Tracers)")
-end
-
 local function cleanupAll()
 	autoFarmEnabled = false
 	stopFlight()
@@ -799,31 +653,6 @@ afkConn = lp.Idled:Connect(function()
 		VirtualUser:ClickButton2(Vector2.new())
 	end
 end)
-
-local function scanTextForSukli(textStr)
-	local low = string.lower(tostring(textStr or ""))
-	if low:find("sukli") or low:find("change") or low:find("bayad") or low:find("fare") then
-		sukliCount = sukliCount + 1
-		updateSukliLabel()
-		statusLbl.Text = "Sukli detected! Total: " .. tostring(sukliCount)
-	end
-end
-
-local function hookSukliListener(obj)
-	if obj:IsA("TextLabel") or obj:IsA("TextButton") then
-		obj:GetPropertyChangedSignal("Text"):Connect(function()
-			scanTextForSukli(obj.Text)
-		end)
-	end
-end
-
-local playerGui = lp:FindFirstChildOfClass("PlayerGui")
-if playerGui then
-	for _, d in ipairs(playerGui:GetDescendants()) do
-		hookSukliListener(d)
-	end
-	sukliGuiConn = playerGui.DescendantAdded:Connect(hookSukliListener)
-end
 
 local function refreshAllToggles()
 	for _, fn in ipairs(toggleRefreshers) do
@@ -1076,7 +905,50 @@ local function makeInputRow(parent, placeholder, btnLabel, onApply)
 	return box
 end
 
--- 1. FARMING TAB (AUTO-FARM, AUTO-FARM MODE, SUKLI COUNTER)
+local function makeLabeledInputRow(parent, labelStr, defaultValStr, onChanged)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -6, 0, 32)
+	row.BackgroundColor3 = bgCard
+	row.Parent = parent
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 5)
+	local rs = Instance.new("UIStroke", row)
+	rs.Color = borderSubtle
+	rs.Thickness = 1
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(0.58, -8, 1, 0)
+	lbl.Position = UDim2.fromOffset(10, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelStr
+	lbl.TextColor3 = fgWhite
+	lbl.Font = Enum.Font.Code
+	lbl.TextSize = 12
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = row
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(0.42, -8, 0, 24)
+	box.Position = UDim2.new(0.58, 2, 0, 4)
+	box.BackgroundColor3 = bgRow
+	box.Text = defaultValStr
+	box.TextColor3 = fgWhite
+	box.Font = Enum.Font.Code
+	box.TextSize = 12
+	box.ClearTextOnFocus = false
+	box.Parent = row
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 4)
+	local bs = Instance.new("UIStroke", box)
+	bs.Color = accentRed
+	bs.Thickness = 1
+
+	box.FocusLost:Connect(function()
+		onChanged(box.Text, box)
+	end)
+
+	return box
+end
+
+-- 1. FARMING TAB (AUTO-FARM, AUTO-FARM MODE, EXACT FARE TABLE & SUKLI CALCULATOR/COUNTER)
 local farmPage = tabPages["Farming"]
 makeSection(farmPage, "Auto-Farm & Mode")
 
@@ -1094,62 +966,199 @@ modeBtn = makeBtn(farmPage, "Mode: " .. farmModes[farmModeIndex] .. " (Cycle)", 
 	statusLbl.Text = "Auto-Farm Mode -> " .. farmModes[farmModeIndex]
 end)
 
-makeSection(farmPage, "Sukli Counter")
-sukliLblRef = Instance.new("TextLabel")
-sukliLblRef.Size = UDim2.new(1, -6, 0, 32)
-sukliLblRef.BackgroundColor3 = bgCard
-sukliLblRef.Text = "Sukli Counter: 0"
-sukliLblRef.TextColor3 = fgWhite
-sukliLblRef.Font = Enum.Font.Code
-sukliLblRef.TextSize = 13
-sukliLblRef.Parent = farmPage
-Instance.new("UICorner", sukliLblRef).CornerRadius = UDim.new(0, 5)
-local sukliStroke = Instance.new("UIStroke", sukliLblRef)
-sukliStroke.Color = accentRed
-sukliStroke.Thickness = 1
+makeSection(farmPage, "Sukli Calculator (Exact Fare Table)")
 
-local sukliRow = Instance.new("Frame")
-sukliRow.Size = UDim2.new(1, -6, 0, 32)
-sukliRow.BackgroundTransparency = 1
-sukliRow.Parent = farmPage
+local routeSelectorBtn
+local destSelectorBtn
+local discountToggleBtn
+local fareInputBox
+local paxInputBox
+local paidInputBox
+local sukliResultCard
+local sessionCounterCard
 
-local addSukliBtn = Instance.new("TextButton")
-addSukliBtn.Size = UDim2.new(0.5, -3, 1, 0)
-addSukliBtn.BackgroundColor3 = bgRow
-addSukliBtn.Text = "+1 Sukli"
-addSukliBtn.TextColor3 = fgWhite
-addSukliBtn.Font = Enum.Font.Code
-addSukliBtn.TextSize = 12
-addSukliBtn.Parent = sukliRow
-Instance.new("UICorner", addSukliBtn).CornerRadius = UDim.new(0, 5)
-local a1s = Instance.new("UIStroke", addSukliBtn)
-a1s.Color = borderSubtle
-a1s.Thickness = 1
+local function getActiveFareEntry()
+	local r = FareTable[selectedRouteIdx] or FareTable[1]
+	local d = r.destinations[selectedDestIdx] or r.destinations[1]
+	return r, d
+end
 
-local resetSukliBtn = Instance.new("TextButton")
-resetSukliBtn.Size = UDim2.new(0.5, -3, 1, 0)
-resetSukliBtn.Position = UDim2.new(0.5, 3, 0, 0)
-resetSukliBtn.BackgroundColor3 = Color3.fromRGB(38, 14, 18)
-resetSukliBtn.Text = "Reset Sukli"
-resetSukliBtn.TextColor3 = accentRed
-resetSukliBtn.Font = Enum.Font.Code
-resetSukliBtn.TextSize = 12
-resetSukliBtn.Parent = sukliRow
-Instance.new("UICorner", resetSukliBtn).CornerRadius = UDim.new(0, 5)
-local r1s = Instance.new("UIStroke", resetSukliBtn)
-r1s.Color = accentRed
-r1s.Thickness = 1
+local function getEffectivePerPaxFare()
+	if manualFareOverride ~= nil then
+		return manualFareOverride
+	end
+	local _, d = getActiveFareEntry()
+	return isDiscounted and d.disc or d.reg
+end
 
-addSukliBtn.MouseButton1Click:Connect(function()
+local function refreshSukliCalculator()
+	local r, d = getActiveFareEntry()
+	local unitFare = getEffectivePerPaxFare()
+	local count = math.max(1, math.floor(tonumber(paxCount) or 1))
+	local paid = tonumber(paidAmount) or 0
+	local totalDue = unitFare * count
+	local sukli = paid - totalDue
+
+	if routeSelectorBtn then
+		routeSelectorBtn.Text = "Route: " .. r.route
+	end
+	if destSelectorBtn then
+		destSelectorBtn.Text = string.format("Dest: %s (Reg:%d / Disc:%d)", d.name, d.reg, d.disc)
+	end
+	if discountToggleBtn then
+		discountToggleBtn.Text = "Discounted (Senior/Student): " .. (isDiscounted and "YES" or "NO")
+		discountToggleBtn.TextColor3 = isDiscounted and accentRed or fgWhite
+	end
+	if fareInputBox and not fareInputBox:IsFocused() then
+		fareInputBox.Text = tostring(unitFare)
+	end
+	if sukliResultCard then
+		if sukli >= 0 then
+			sukliResultCard.Text = string.format("Total: ₱%d (%d x ₱%d)  |  SUKLI: ₱%d", totalDue, count, unitFare, sukli)
+			sukliResultCard.TextColor3 = fgWhite
+		else
+			sukliResultCard.Text = string.format("Total: ₱%d (%d x ₱%d)  |  KULANG: ₱%d", totalDue, count, unitFare, math.abs(sukli))
+			sukliResultCard.TextColor3 = accentRed
+		end
+	end
+	if sessionCounterCard then
+		sessionCounterCard.Text = string.format("Sukli Count: %d  |  Total Sukli: ₱%d", sukliCount, totalSukliGiven)
+	end
+end
+
+routeSelectorBtn = makeBtn(farmPage, "Route: BULAKAN-BALAGTAS", function()
+	selectedRouteIdx = (selectedRouteIdx % #FareTable) + 1
+	selectedDestIdx = 1
+	manualFareOverride = nil
+	refreshSukliCalculator()
+end)
+
+destSelectorBtn = makeBtn(farmPage, "Dest: Bulakan-Matungao (Reg:14 / Disc:12)", function()
+	local r = FareTable[selectedRouteIdx] or FareTable[1]
+	selectedDestIdx = (selectedDestIdx % #r.destinations) + 1
+	manualFareOverride = nil
+	refreshSukliCalculator()
+end)
+
+discountToggleBtn = makeBtn(farmPage, "Discounted (Senior/Student): NO", function()
+	isDiscounted = not isDiscounted
+	if manualFareOverride ~= nil then
+		-- If user typed a custom fare, clear manual override so table regular/discount fare applies
+		manualFareOverride = nil
+	end
+	refreshSukliCalculator()
+end)
+
+fareInputBox = makeLabeledInputRow(farmPage, "How much is it (₱):", "14", function(txt, box)
+	local val = tonumber(txt)
+	if val and val >= 0 then
+		manualFareOverride = val
+	else
+		manualFareOverride = nil
+	end
+	refreshSukliCalculator()
+end)
+
+paidInputBox = makeLabeledInputRow(farmPage, "How much they paid (₱):", "20", function(txt, box)
+	local val = tonumber(txt)
+	if val and val >= 0 then
+		paidAmount = val
+	else
+		paidAmount = 0
+		box.Text = "0"
+	end
+	refreshSukliCalculator()
+end)
+
+paxInputBox = makeLabeledInputRow(farmPage, "How many paid for (Pax):", "1", function(txt, box)
+	local val = tonumber(txt)
+	if val and val >= 1 then
+		paxCount = math.floor(val)
+		box.Text = tostring(paxCount)
+	else
+		paxCount = 1
+		box.Text = "1"
+	end
+	refreshSukliCalculator()
+end)
+
+sukliResultCard = Instance.new("TextLabel")
+sukliResultCard.Size = UDim2.new(1, -6, 0, 34)
+sukliResultCard.BackgroundColor3 = bgCard
+sukliResultCard.Text = "Total: ₱14 (1 x ₱14)  |  SUKLI: ₱6"
+sukliResultCard.TextColor3 = fgWhite
+sukliResultCard.Font = Enum.Font.Code
+sukliResultCard.TextSize = 12
+sukliResultCard.Parent = farmPage
+Instance.new("UICorner", sukliResultCard).CornerRadius = UDim.new(0, 5)
+local resStroke = Instance.new("UIStroke", sukliResultCard)
+resStroke.Color = accentRed
+resStroke.Thickness = 1
+
+sessionCounterCard = Instance.new("TextLabel")
+sessionCounterCard.Size = UDim2.new(1, -6, 0, 30)
+sessionCounterCard.BackgroundColor3 = bgCard
+sessionCounterCard.Text = "Sukli Count: 0  |  Total Sukli: ₱0"
+sessionCounterCard.TextColor3 = fgMuted
+sessionCounterCard.Font = Enum.Font.Code
+sessionCounterCard.TextSize = 11
+sessionCounterCard.Parent = farmPage
+Instance.new("UICorner", sessionCounterCard).CornerRadius = UDim.new(0, 5)
+local cntStroke = Instance.new("UIStroke", sessionCounterCard)
+cntStroke.Color = borderSubtle
+cntStroke.Thickness = 1
+
+local sukliActionRow = Instance.new("Frame")
+sukliActionRow.Size = UDim2.new(1, -6, 0, 32)
+sukliActionRow.BackgroundTransparency = 1
+sukliActionRow.Parent = farmPage
+
+local recordSukliBtn = Instance.new("TextButton")
+recordSukliBtn.Size = UDim2.new(0.62, -3, 1, 0)
+recordSukliBtn.BackgroundColor3 = bgRow
+recordSukliBtn.Text = "+ Record Sukli"
+recordSukliBtn.TextColor3 = fgWhite
+recordSukliBtn.Font = Enum.Font.Code
+recordSukliBtn.TextSize = 12
+recordSukliBtn.Parent = sukliActionRow
+Instance.new("UICorner", recordSukliBtn).CornerRadius = UDim.new(0, 5)
+local recStroke = Instance.new("UIStroke", recordSukliBtn)
+recStroke.Color = borderSubtle
+recStroke.Thickness = 1
+
+local resetCounterBtn = Instance.new("TextButton")
+resetCounterBtn.Size = UDim2.new(0.38, -3, 1, 0)
+resetCounterBtn.Position = UDim2.new(0.62, 3, 0, 0)
+resetCounterBtn.BackgroundColor3 = Color3.fromRGB(38, 14, 18)
+resetCounterBtn.Text = "Reset Count"
+resetCounterBtn.TextColor3 = accentRed
+resetCounterBtn.Font = Enum.Font.Code
+resetCounterBtn.TextSize = 12
+resetCounterBtn.Parent = sukliActionRow
+Instance.new("UICorner", resetCounterBtn).CornerRadius = UDim.new(0, 5)
+local rstStroke = Instance.new("UIStroke", resetCounterBtn)
+rstStroke.Color = accentRed
+rstStroke.Thickness = 1
+
+recordSukliBtn.MouseButton1Click:Connect(function()
+	local unitFare = getEffectivePerPaxFare()
+	local count = math.max(1, math.floor(tonumber(paxCount) or 1))
+	local paid = tonumber(paidAmount) or 0
+	local sukli = math.max(0, paid - (unitFare * count))
 	sukliCount = sukliCount + 1
-	updateSukliLabel()
+	totalSukliGiven = totalSukliGiven + sukli
+	refreshSukliCalculator()
+	statusLbl.Text = string.format("Recorded Sukli # %d (₱%d)", sukliCount, sukli)
 end)
 
-resetSukliBtn.MouseButton1Click:Connect(function()
+resetCounterBtn.MouseButton1Click:Connect(function()
 	sukliCount = 0
-	updateSukliLabel()
-	statusLbl.Text = "Sukli Counter reset to 0"
+	totalSukliGiven = 0
+	refreshSukliCalculator()
+	statusLbl.Text = "Sukli Counter reset"
 end)
+
+refreshSukliCalculator()
 
 local farmLoopsByMode = {
 	["Route Loop"] = {
@@ -1412,129 +1421,8 @@ end, function()
 	end
 end)
 
--- 5. EXTRAS TAB (WEAPONS + OVERLAY)
+-- 5. EXTRAS TAB (NO WEAPONS — POSITION & OVERLAY TOOLS)
 local extraPage = tabPages["Extras"]
-makeSection(extraPage, "Weapons (Yellow Tracers)")
-
-local weaponSpecs = {
-	{
-		name = "Desert Eagle",
-		cfg = {
-			handleSize = Vector3.new(0.32, 0.75, 0.25),
-			barrelSize = Vector3.new(0.26, 0.26, 1.15),
-			barrelOffset = CFrame.new(0, 0.22, -0.55),
-			trimSize = Vector3.new(0.28, 0.08, 0.9),
-			trimOffset = CFrame.new(0, 0.34, -0.45),
-			magSize = 8,
-			damage = 38,
-			fireDelay = 0.22,
-			range = 160,
-		},
-	},
-	{
-		name = "AWM",
-		cfg = {
-			handleSize = Vector3.new(0.34, 0.85, 0.3),
-			barrelSize = Vector3.new(0.24, 0.24, 3.4),
-			barrelOffset = CFrame.new(0, 0.24, -1.65),
-			trimSize = Vector3.new(0.28, 0.1, 1.6),
-			trimOffset = CFrame.new(0, 0.38, -0.95),
-			magSize = 5,
-			damage = 92,
-			fireDelay = 0.72,
-			range = 360,
-		},
-	},
-	{
-		name = "Barrett",
-		cfg = {
-			handleSize = Vector3.new(0.38, 0.9, 0.32),
-			barrelSize = Vector3.new(0.3, 0.3, 3.5),
-			barrelOffset = CFrame.new(0, 0.26, -1.7),
-			trimSize = Vector3.new(0.32, 0.09, 2.2),
-			trimOffset = CFrame.new(0, 0.39, -1.25),
-			magSize = 5,
-			damage = 98,
-			fireDelay = 0.65,
-			range = 380,
-		},
-	},
-	{
-		name = "M4A1",
-		cfg = {
-			handleSize = Vector3.new(0.35, 0.85, 0.3),
-			barrelSize = Vector3.new(0.28, 0.28, 2.2),
-			barrelOffset = CFrame.new(0, 0.24, -1.05),
-			trimSize = Vector3.new(0.3, 0.08, 1.5),
-			trimOffset = CFrame.new(0, 0.36, -0.8),
-			magSize = 30,
-			damage = 22,
-			fireDelay = 0.1,
-			range = 220,
-		},
-	},
-	{
-		name = "AK47",
-		cfg = {
-			handleSize = Vector3.new(0.36, 0.86, 0.3),
-			barrelSize = Vector3.new(0.28, 0.28, 2.3),
-			barrelOffset = CFrame.new(0, 0.24, -1.1),
-			trimSize = Vector3.new(0.32, 0.09, 1.4),
-			trimOffset = CFrame.new(0, 0.37, -0.75),
-			magSize = 30,
-			damage = 28,
-			fireDelay = 0.12,
-			range = 210,
-		},
-	},
-	{
-		name = "EVO",
-		cfg = {
-			handleSize = Vector3.new(0.3, 0.72, 0.26),
-			barrelSize = Vector3.new(0.24, 0.24, 1.45),
-			barrelOffset = CFrame.new(0, 0.22, -0.7),
-			trimSize = Vector3.new(0.26, 0.08, 1.0),
-			trimOffset = CFrame.new(0, 0.34, -0.55),
-			magSize = 25,
-			damage = 19,
-			fireDelay = 0.08,
-			range = 165,
-		},
-	},
-	{
-		name = "Karambit",
-		cfg = {
-			isMelee = true,
-			isBlade = true,
-			handleSize = Vector3.new(0.22, 0.65, 0.22),
-			barrelSize = Vector3.new(0.14, 0.45, 0.75),
-			barrelOffset = CFrame.new(0, 0.16, -0.45) * CFrame.Angles(math.rad(-25), 0, 0),
-			trimSize = Vector3.new(0.16, 0.08, 0.45),
-			trimOffset = CFrame.new(0, 0.28, -0.35),
-			damage = 48,
-			fireDelay = 0.22,
-			range = 8,
-		},
-	},
-	{
-		name = "Goldfist",
-		cfg = {
-			isMelee = true,
-			isGold = true,
-			handleSize = Vector3.new(0.55, 0.52, 0.55),
-			damage = 65,
-			fireDelay = 0.26,
-			range = 8.5,
-		},
-	},
-}
-
-for _, w in ipairs(weaponSpecs) do
-	makeBtn(extraPage, "Give " .. w.name, function()
-		buildWeaponTool(w.name, w.cfg)
-	end)
-end
-
 makeSection(extraPage, "Position & Overlay")
 makeBtn(extraPage, "Copy Current Position", function()
 	local _, hrp = getCharParts()
