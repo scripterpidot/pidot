@@ -1,12 +1,13 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
 local Debris = game:GetService("Debris")
+local VirtualUser = game:GetService("VirtualUser")
 local CoreGui = game:GetService("CoreGui")
 
 local lp = Players.LocalPlayer
 local mouse = lp:GetMouse()
-
 local guiParent = (gethui and gethui()) or CoreGui
 
 local function destroyOldGui(name)
@@ -21,10 +22,15 @@ end
 
 destroyOldGui("ScriptNiPidot_GagerV2")
 
-local WeaponDecalRefs = {
-	["Desert Eagle"] = "",
-	["M4A1"] = "",
-	["Barrett"] = "",
+local WeaponAssetRefs = {
+	["Desert Eagle"] = "17767820926",
+	["AWM"] = "5619667753",
+	["Barrett"] = "13623688685",
+	["M4A1"] = "71972889848540",
+	["AK47"] = "1296377451",
+	["EVO"] = "12355648133",
+	["Karambit"] = "10363483880",
+	["Goldfist"] = "GoldenFist_Visual",
 }
 
 local AreaTeleports = {
@@ -84,6 +90,8 @@ local fgMuted = Color3.fromRGB(165, 165, 174)
 local accentRed = Color3.fromRGB(215, 38, 56)
 local borderSubtle = Color3.fromRGB(55, 55, 62)
 local bulletYellow = Color3.fromRGB(255, 232, 55)
+local goldMetal = Color3.fromRGB(235, 182, 48)
+local goldHighlight = Color3.fromRGB(255, 224, 110)
 
 local walkSpeedVal = 16
 local jumpPowerVal = 50
@@ -93,14 +101,24 @@ local jumpToggleEnabled = false
 local noclipEnabled = false
 local flyEnabled = false
 local flySpeedVal = 75
+local jeepFlyEnabled = false
+local jeepFlySpeedVal = 95
+local fullBrightEnabled = false
+local xrayEnabled = false
+local antiAfkEnabled = true
 local npcChamsEnabled = false
+
 local autoFarmEnabled = false
+local farmModes = { "Route Loop", "Drop-off Loop", "Store & Gas Loop" }
+local farmModeIndex = 1
+local sukliCount = 0
 
 local keybinds = {
 	speed = nil,
 	jump = nil,
 	noclip = nil,
 	fly = nil,
+	jeepfly = nil,
 	npcchams = nil,
 	autofarm = nil,
 }
@@ -109,6 +127,8 @@ local waitingBindFor = nil
 local bindButtons = {}
 local toggleRefreshers = {}
 local chamsMap = {}
+local savedLightingProps = nil
+local xrayTransparencyMap = {}
 
 local function getCharParts()
 	local char = lp.Character
@@ -116,6 +136,50 @@ local function getCharParts()
 	local hrp = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	return char, hrp, hum
+end
+
+local function findPlayerJeep()
+	local char, hrp, hum = getCharParts()
+	if hum and hum.SeatPart then
+		local seatModel = hum.SeatPart:FindFirstAncestorOfClass("Model")
+		if seatModel and seatModel ~= char then
+			return seatModel, hum.SeatPart
+		end
+	end
+	if not hrp then return nil, nil end
+
+	local bestModel, bestSeat, bestDist = nil, nil, 160
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("VehicleSeat") or (obj:IsA("Seat") and obj.Parent and obj.Parent:IsA("Model") and obj.Parent ~= char) then
+			local m = obj:FindFirstAncestorOfClass("Model")
+			if m and m ~= char then
+				local n = string.lower(m.Name)
+				local isJeepName = n:find("jeep") or n:find("puj") or n:find("sarao") or n:find("truck") or n:find("van") or n:find("car") or n:find("vehicle")
+				local dist = (obj.Position - hrp.Position).Magnitude
+				if isJeepName and dist < bestDist then
+					bestDist = dist
+					bestModel = m
+					bestSeat = obj
+				end
+			end
+		end
+	end
+
+	if bestModel then return bestModel, bestSeat end
+
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("VehicleSeat") then
+			local m = obj:FindFirstAncestorOfClass("Model")
+			if m and m ~= char then
+				local dist = (obj.Position - hrp.Position).Magnitude
+				if dist < 250 then
+					return m, obj
+				end
+			end
+		end
+	end
+
+	return nil, nil
 end
 
 local sg = Instance.new("ScreenGui")
@@ -248,10 +312,20 @@ for idx, tName in ipairs(tabNames) do
 end
 
 local bv, bg
+local jeepBv, jeepBg
 local renderConn
 local stepConn
 local inputConn
 local chamsScanConn
+local afkConn
+local sukliGuiConn
+local sukliLblRef
+
+local function updateSukliLabel()
+	if sukliLblRef then
+		sukliLblRef.Text = "Sukli Counter: " .. tostring(sukliCount)
+	end
+end
 
 local function isPassengerModel(model)
 	local n = string.lower(model.Name)
@@ -309,6 +383,105 @@ local function scanNpcChams()
 			attachNpcChams(obj.Parent)
 		end
 	end
+end
+
+local function setFullBright(state)
+	fullBrightEnabled = state
+	if state then
+		if not savedLightingProps then
+			savedLightingProps = {
+				Brightness = Lighting.Brightness,
+				ClockTime = Lighting.ClockTime,
+				GlobalShadows = Lighting.GlobalShadows,
+				FogEnd = Lighting.FogEnd,
+				Ambient = Lighting.Ambient,
+				OutdoorAmbient = Lighting.OutdoorAmbient,
+			}
+		end
+		Lighting.Brightness = 2
+		Lighting.ClockTime = 14
+		Lighting.GlobalShadows = false
+		Lighting.FogEnd = 100000
+		Lighting.Ambient = Color3.fromRGB(200, 200, 200)
+		Lighting.OutdoorAmbient = Color3.fromRGB(200, 200, 200)
+	elseif savedLightingProps then
+		Lighting.Brightness = savedLightingProps.Brightness
+		Lighting.ClockTime = savedLightingProps.ClockTime
+		Lighting.GlobalShadows = savedLightingProps.GlobalShadows
+		Lighting.FogEnd = savedLightingProps.FogEnd
+		Lighting.Ambient = savedLightingProps.Ambient
+		Lighting.OutdoorAmbient = savedLightingProps.OutdoorAmbient
+	end
+end
+
+local function setXray(state)
+	xrayEnabled = state
+	local char = lp.Character
+	if state then
+		for _, obj in ipairs(workspace:GetDescendants()) do
+			if obj:IsA("BasePart") and not obj:IsDescendantOf(sg) and (not char or not obj:IsDescendantOf(char)) then
+				local n = string.lower(obj.Name)
+				local isStructure = n:find("wall") or n:find("floor") or n:find("roof") or n:find("building") or n:find("house") or n:find("store") or n:find("ground") or obj.Transparency < 0.4
+				if isStructure and xrayTransparencyMap[obj] == nil then
+					xrayTransparencyMap[obj] = obj.Transparency
+					obj.LocalTransparencyModifier = 0.65
+				end
+			end
+		end
+	else
+		for part in pairs(xrayTransparencyMap) do
+			if part and part.Parent then
+				part.LocalTransparencyModifier = 0
+			end
+			xrayTransparencyMap[part] = nil
+		end
+	end
+end
+
+local function unstickJeep()
+	local jeep, seat = findPlayerJeep()
+	local targetPart = seat or (jeep and (jeep.PrimaryPart or jeep:FindFirstChildWhichIsA("BasePart")))
+	if not jeep or not targetPart then
+		statusLbl.Text = "No nearby jeep found to unstick"
+		return
+	end
+	for _, p in ipairs(jeep:GetDescendants()) do
+		if p:IsA("BasePart") then
+			p.AssemblyLinearVelocity = Vector3.zero
+			p.AssemblyAngularVelocity = Vector3.zero
+		end
+	end
+	local currentPos = targetPart.Position
+	jeep:PivotTo(CFrame.new(currentPos + Vector3.new(0, 3.5, 0)))
+	statusLbl.Text = "Jeep unstuck & leveled"
+end
+
+local function stopJeepFlight()
+	jeepFlyEnabled = false
+	if jeepBv then jeepBv:Destroy() jeepBv = nil end
+	if jeepBg then jeepBg:Destroy() jeepBg = nil end
+end
+
+local function startJeepFlight()
+	stopJeepFlight()
+	local jeep, seat = findPlayerJeep()
+	local anchorPart = seat or (jeep and (jeep.PrimaryPart or jeep:FindFirstChildWhichIsA("BasePart")))
+	if not jeep or not anchorPart then
+		statusLbl.Text = "Sit in or stand near a jeep first"
+		return
+	end
+	jeepFlyEnabled = true
+	jeepBv = Instance.new("BodyVelocity")
+	jeepBv.MaxForce = Vector3.new(1e7, 1e7, 1e7)
+	jeepBv.Velocity = Vector3.zero
+	jeepBv.Parent = anchorPart
+
+	jeepBg = Instance.new("BodyGyro")
+	jeepBg.MaxTorque = Vector3.new(1e7, 1e7, 1e7)
+	jeepBg.P = 9000
+	jeepBg.D = 600
+	jeepBg.CFrame = anchorPart.CFrame
+	jeepBg.Parent = anchorPart
 end
 
 local function setNoclipParts(state)
@@ -374,6 +547,53 @@ local function teleportToPos(targetVec, labelText)
 	statusLbl.Text = "TP -> " .. tostring(labelText or "Coord")
 end
 
+local function tpJeepToPlayer()
+	local char, hrp, hum = getCharParts()
+	local jeep, seat = findPlayerJeep()
+	if not char or not hrp or not jeep then
+		statusLbl.Text = "No jeep found to bring"
+		return
+	end
+	if hum and hum.SeatPart then
+		hum.Sit = false
+		task.wait(0.05)
+	end
+	for _, p in ipairs(jeep:GetDescendants()) do
+		if p:IsA("BasePart") then
+			p.AssemblyLinearVelocity = Vector3.zero
+			p.AssemblyAngularVelocity = Vector3.zero
+		end
+	end
+	local dest = hrp.CFrame * CFrame.new(0, 1.5, -8)
+	jeep:PivotTo(dest)
+	if seat and hum and not hum.SeatPart then
+		pcall(function()
+			seat:Sit(hum)
+		end)
+	end
+	statusLbl.Text = "Brought Jeep to you"
+end
+
+local function tpPlayerToJeep()
+	local char, hrp, hum = getCharParts()
+	local jeep, seat = findPlayerJeep()
+	local anchor = seat or (jeep and (jeep.PrimaryPart or jeep:FindFirstChildWhichIsA("BasePart")))
+	if not char or not hrp or not hum or not anchor then
+		statusLbl.Text = "No jeep found to teleport to"
+		return
+	end
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+	char:PivotTo(anchor.CFrame * CFrame.new(0, 3.5, 0))
+	if seat then
+		task.wait(0.05)
+		pcall(function()
+			seat:Sit(hum)
+		end)
+	end
+	statusLbl.Text = "TP -> Jeep"
+end
+
 local function spawnYellowTracer(originPos, targetPos)
 	local dist = (targetPos - originPos).Magnitude
 	if dist < 0.2 then return end
@@ -389,6 +609,21 @@ local function spawnYellowTracer(originPos, targetPos)
 	Debris:AddItem(tracer, 0.08)
 end
 
+local function applyMeleeHit(originPos, lookDir, range, damage, weaponName)
+	local rayParams = RaycastParams.new()
+	rayParams.FilterType = Enum.RaycastFilterType.Exclude
+	rayParams.FilterDescendantsInstances = { lp.Character }
+	local hitRes = workspace:Raycast(originPos, lookDir.Unit * range, rayParams)
+	if hitRes and hitRes.Instance and hitRes.Instance.Parent then
+		local targetHum = hitRes.Instance.Parent:FindFirstChildOfClass("Humanoid")
+			or (hitRes.Instance.Parent.Parent and hitRes.Instance.Parent.Parent:FindFirstChildOfClass("Humanoid"))
+		if targetHum and targetHum.Parent ~= lp.Character then
+			targetHum:TakeDamage(damage)
+			statusLbl.Text = weaponName .. " hit " .. tostring(targetHum.Parent.Name)
+		end
+	end
+end
+
 local function buildWeaponTool(weaponName, config)
 	local existing = lp.Backpack:FindFirstChild(weaponName)
 	if existing then existing:Destroy() end
@@ -400,67 +635,113 @@ local function buildWeaponTool(weaponName, config)
 	tool.Name = weaponName
 	tool.RequiresHandle = true
 	tool.CanBeDropped = false
+	tool.Grip = config.grip or CFrame.new(0, 0, -0.35)
 
 	local handle = Instance.new("Part")
 	handle.Name = "Handle"
 	handle.Size = config.handleSize
 	handle.Material = Enum.Material.Metal
-	handle.Color = Color3.fromRGB(22, 22, 26)
+	handle.Color = config.isGold and goldMetal or Color3.fromRGB(22, 22, 26)
 	handle.Parent = tool
 
-	local barrel = Instance.new("Part")
-	barrel.Name = "Barrel"
-	barrel.Size = config.barrelSize
-	barrel.Material = Enum.Material.Metal
-	barrel.Color = Color3.fromRGB(42, 42, 48)
-	barrel.Parent = tool
+	if config.isGold then
+		local shine = Instance.new("PointLight")
+		shine.Color = goldHighlight
+		shine.Range = 5
+		shine.Brightness = 1.2
+		shine.Parent = handle
 
-	local bWeld = Instance.new("WeldConstraint")
-	bWeld.Part0 = handle
-	bWeld.Part1 = barrel
-	bWeld.Parent = barrel
-	barrel.CFrame = handle.CFrame * config.barrelOffset
+		local knuckle1 = Instance.new("Part")
+		knuckle1.Name = "GoldKnuckleUpper"
+		knuckle1.Size = Vector3.new(0.42, 0.2, 0.42)
+		knuckle1.Material = Enum.Material.SmoothPlastic
+		knuckle1.Color = goldHighlight
+		knuckle1.Parent = tool
+		local k1w = Instance.new("WeldConstraint")
+		k1w.Part0 = handle
+		k1w.Part1 = knuckle1
+		k1w.Parent = knuckle1
+		knuckle1.CFrame = handle.CFrame * CFrame.new(0, 0.24, -0.14)
 
-	local trim = Instance.new("Part")
-	trim.Name = "AccentTrim"
-	trim.Size = config.trimSize
-	trim.Material = Enum.Material.Neon
-	trim.Color = accentRed
-	trim.Parent = tool
+		local knuckle2 = Instance.new("Part")
+		knuckle2.Name = "GoldKnuckleLower"
+		knuckle2.Size = Vector3.new(0.4, 0.2, 0.4)
+		knuckle2.Material = Enum.Material.SmoothPlastic
+		knuckle2.Color = goldMetal
+		knuckle2.Parent = tool
+		local k2w = Instance.new("WeldConstraint")
+		k2w.Part0 = handle
+		k2w.Part1 = knuckle2
+		k2w.Parent = knuckle2
+		knuckle2.CFrame = handle.CFrame * CFrame.new(0, -0.22, -0.14)
+	else
+		local barrel = Instance.new("Part")
+		barrel.Name = "Barrel"
+		barrel.Size = config.barrelSize
+		barrel.Material = Enum.Material.Metal
+		barrel.Color = config.isBlade and Color3.fromRGB(185, 190, 200) or Color3.fromRGB(42, 42, 48)
+		barrel.Parent = tool
 
-	local tWeld = Instance.new("WeldConstraint")
-	tWeld.Part0 = handle
-	tWeld.Part1 = trim
-	tWeld.Parent = trim
-	trim.CFrame = handle.CFrame * config.trimOffset
+		local bWeld = Instance.new("WeldConstraint")
+		bWeld.Part0 = handle
+		bWeld.Part1 = barrel
+		bWeld.Parent = barrel
+		barrel.CFrame = handle.CFrame * config.barrelOffset
 
-	local decalId = WeaponDecalRefs[weaponName]
-	if decalId and decalId ~= "" then
-		local formattedId = decalId:match("^rbxassetid://") and decalId or ("rbxassetid://" .. decalId)
+		local trim = Instance.new("Part")
+		trim.Name = "AccentTrim"
+		trim.Size = config.trimSize
+		trim.Material = Enum.Material.Neon
+		trim.Color = accentRed
+		trim.Parent = tool
+
+		local tWeld = Instance.new("WeldConstraint")
+		tWeld.Part0 = handle
+		tWeld.Part1 = trim
+		tWeld.Parent = trim
+		trim.CFrame = handle.CFrame * config.trimOffset
+	end
+
+	local refVal = WeaponAssetRefs[weaponName]
+	local numericId = refVal and tostring(refVal):match("^%d+$")
+	if numericId then
 		local dec = Instance.new("Decal")
-		dec.Texture = formattedId
+		dec.Texture = "rbxassetid://" .. numericId
 		dec.Face = Enum.NormalId.Right
 		dec.Parent = handle
 	end
 
-	local ammo = config.magSize
+	local ammo = config.magSize or 1
 	local cooldown = false
 
 	tool.Activated:Connect(function()
-		if cooldown or ammo <= 0 then
-			if ammo <= 0 then
-				statusLbl.Text = weaponName .. " empty (reload or re-equip)"
-			end
+		if cooldown then return end
+		if config.isMelee then
+			cooldown = true
+			handle.CFrame = handle.CFrame * CFrame.Angles(math.rad(-25), 0, 0)
+			local _, hrp = getCharParts()
+			local origin = hrp and hrp.Position or handle.Position
+			local dir = (mouse and mouse.Hit and (mouse.Hit.Position - origin).Unit) or (hrp and hrp.CFrame.LookVector) or Vector3.new(0, 0, -1)
+			applyMeleeHit(origin, dir, config.range or 7, config.damage or 45, weaponName)
+			task.wait(config.fireDelay or 0.25)
+			cooldown = false
 			return
 		end
+
+		if ammo <= 0 then
+			statusLbl.Text = weaponName .. " empty (re-equip to reload)"
+			return
+		end
+
 		cooldown = true
 		ammo = ammo - 1
 
-		local muzzlePos = barrel.Position + (barrel.CFrame.LookVector * (barrel.Size.Z * 0.5 + 0.2))
-		local aimPos = (mouse and mouse.Hit and mouse.Hit.Position) or (muzzlePos + barrel.CFrame.LookVector * 120)
-		local dir = (aimPos - muzzlePos)
+		local originPart = tool:FindFirstChild("Barrel") or handle
+		local muzzlePos = originPart.Position + (originPart.CFrame.LookVector * (originPart.Size.Z * 0.5 + 0.2))
+		local aimPos = (mouse and mouse.Hit and mouse.Hit.Position) or (muzzlePos + originPart.CFrame.LookVector * 120)
+		local dir = aimPos - muzzlePos
 		if dir.Magnitude < 0.01 then
-			dir = barrel.CFrame.LookVector * 120
+			dir = originPart.CFrame.LookVector * 120
 		else
 			dir = dir.Unit * math.min(dir.Magnitude, config.range)
 		end
@@ -487,25 +768,62 @@ local function buildWeaponTool(weaponName, config)
 	end)
 
 	tool.Parent = lp.Backpack
-	statusLbl.Text = "Equipped " .. weaponName .. " (Yellow Tracers)"
+	statusLbl.Text = "Equipped " .. weaponName .. (config.isMelee and " (Melee)" or " (Yellow Tracers)")
 end
 
 local function cleanupAll()
 	autoFarmEnabled = false
 	stopFlight()
+	stopJeepFlight()
 	noclipEnabled = false
 	npcChamsEnabled = false
+	setFullBright(false)
+	setXray(false)
 	clearNpcChams()
 	setNoclipParts(false)
 	if renderConn then renderConn:Disconnect() renderConn = nil end
 	if stepConn then stepConn:Disconnect() stepConn = nil end
 	if inputConn then inputConn:Disconnect() inputConn = nil end
 	if chamsScanConn then chamsScanConn:Disconnect() chamsScanConn = nil end
+	if afkConn then afkConn:Disconnect() afkConn = nil end
+	if sukliGuiConn then sukliGuiConn:Disconnect() sukliGuiConn = nil end
 	destroyOldGui("ScriptNiPidot_GagerV2")
 	if sg and sg.Parent then sg:Destroy() end
 end
 
 closeBtn.MouseButton1Click:Connect(cleanupAll)
+
+afkConn = lp.Idled:Connect(function()
+	if antiAfkEnabled then
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new())
+	end
+end)
+
+local function scanTextForSukli(textStr)
+	local low = string.lower(tostring(textStr or ""))
+	if low:find("sukli") or low:find("change") or low:find("bayad") or low:find("fare") then
+		sukliCount = sukliCount + 1
+		updateSukliLabel()
+		statusLbl.Text = "Sukli detected! Total: " .. tostring(sukliCount)
+	end
+end
+
+local function hookSukliListener(obj)
+	if obj:IsA("TextLabel") or obj:IsA("TextButton") then
+		obj:GetPropertyChangedSignal("Text"):Connect(function()
+			scanTextForSukli(obj.Text)
+		end)
+	end
+end
+
+local playerGui = lp:FindFirstChildOfClass("PlayerGui")
+if playerGui then
+	for _, d in ipairs(playerGui:GetDescendants()) do
+		hookSukliListener(d)
+	end
+	sukliGuiConn = playerGui.DescendantAdded:Connect(hookSukliListener)
+end
 
 local function refreshAllToggles()
 	for _, fn in ipairs(toggleRefreshers) do
@@ -544,13 +862,21 @@ local function toggleFeature(kName)
 			stopFlight()
 			statusLbl.Text = "Fly: OFF"
 		end
+	elseif kName == "jeepfly" then
+		if not jeepFlyEnabled then
+			startJeepFlight()
+			statusLbl.Text = "Jeep Fly: ON (" .. tostring(jeepFlySpeedVal) .. ")"
+		else
+			stopJeepFlight()
+			statusLbl.Text = "Jeep Fly: OFF"
+		end
 	elseif kName == "npcchams" then
 		npcChamsEnabled = not npcChamsEnabled
 		if npcChamsEnabled then scanNpcChams() else clearNpcChams() end
 		statusLbl.Text = "NPC Chams: " .. (npcChamsEnabled and "ON" or "OFF")
 	elseif kName == "autofarm" then
 		autoFarmEnabled = not autoFarmEnabled
-		statusLbl.Text = "Auto Farm: " .. (autoFarmEnabled and "ON" or "OFF")
+		statusLbl.Text = "Auto-Farm: " .. (autoFarmEnabled and "ON" or "OFF")
 	end
 	refreshAllToggles()
 end
@@ -620,6 +946,32 @@ local function makeBtn(parent, text, cb)
 	s.Thickness = 1
 	b.MouseButton1Click:Connect(cb)
 	return b
+end
+
+local function makeSimpleToggleBtn(parent, getTextFn, onToggleFn)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, -6, 0, 32)
+	btn.BackgroundColor3 = bgRow
+	btn.Text = getTextFn()
+	btn.TextColor3 = fgWhite
+	btn.Font = Enum.Font.Code
+	btn.TextSize = 12
+	btn.Parent = parent
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
+	local s = Instance.new("UIStroke", btn)
+	s.Color = borderSubtle
+	s.Thickness = 1
+
+	local function refreshOne()
+		btn.Text = getTextFn()
+	end
+	table.insert(toggleRefreshers, refreshOne)
+
+	btn.MouseButton1Click:Connect(function()
+		onToggleFn()
+		refreshOne()
+	end)
+	return btn
 end
 
 local function makeToggleRow(parent, kName, getTextFn, onToggleFn)
@@ -724,47 +1076,127 @@ local function makeInputRow(parent, placeholder, btnLabel, onApply)
 	return box
 end
 
--- 1. FARMING TAB
+-- 1. FARMING TAB (AUTO-FARM, AUTO-FARM MODE, SUKLI COUNTER)
 local farmPage = tabPages["Farming"]
-makeSection(farmPage, "Route & Loop")
+makeSection(farmPage, "Auto-Farm & Mode")
+
 makeToggleRow(farmPage, "autofarm", function()
-	return "Route Loop: " .. (autoFarmEnabled and "ON" or "OFF")
+	return "Auto-Farm: " .. (autoFarmEnabled and "ON" or "OFF")
 end, function()
 	autoFarmEnabled = not autoFarmEnabled
-	statusLbl.Text = "Route Loop: " .. (autoFarmEnabled and "ON" or "OFF")
+	statusLbl.Text = "Auto-Farm: " .. (autoFarmEnabled and "ON (" .. farmModes[farmModeIndex] .. ")" or "OFF")
 end)
 
-local routeStops = {
-	{ name = "Bulacan Terminal (To Malolos)", pos = Vector3.new(-1205.33, 13.08, -3020.24) },
-	{ name = "Malolos Terminal (To Bulacan)", pos = Vector3.new(17599.16, 12.91, -1204.12) },
-	{ name = "Malolos Drop-off", pos = Vector3.new(17782.41, 12.91, -1074.10) },
-	{ name = "Malolos Sari-Sari Store", pos = Vector3.new(17970.17, 12.93, -883.77) },
-	{ name = "Bulacan Drop-off", pos = Vector3.new(-1477.34, 12.91, -3459.75) },
-	{ name = "Bulacan Sari-Sari Store", pos = Vector3.new(-1411.71, 13.86, -3026.21) },
+local modeBtn
+modeBtn = makeBtn(farmPage, "Mode: " .. farmModes[farmModeIndex] .. " (Cycle)", function()
+	farmModeIndex = (farmModeIndex % #farmModes) + 1
+	modeBtn.Text = "Mode: " .. farmModes[farmModeIndex] .. " (Cycle)"
+	statusLbl.Text = "Auto-Farm Mode -> " .. farmModes[farmModeIndex]
+end)
+
+makeSection(farmPage, "Sukli Counter")
+sukliLblRef = Instance.new("TextLabel")
+sukliLblRef.Size = UDim2.new(1, -6, 0, 32)
+sukliLblRef.BackgroundColor3 = bgCard
+sukliLblRef.Text = "Sukli Counter: 0"
+sukliLblRef.TextColor3 = fgWhite
+sukliLblRef.Font = Enum.Font.Code
+sukliLblRef.TextSize = 13
+sukliLblRef.Parent = farmPage
+Instance.new("UICorner", sukliLblRef).CornerRadius = UDim.new(0, 5)
+local sukliStroke = Instance.new("UIStroke", sukliLblRef)
+sukliStroke.Color = accentRed
+sukliStroke.Thickness = 1
+
+local sukliRow = Instance.new("Frame")
+sukliRow.Size = UDim2.new(1, -6, 0, 32)
+sukliRow.BackgroundTransparency = 1
+sukliRow.Parent = farmPage
+
+local addSukliBtn = Instance.new("TextButton")
+addSukliBtn.Size = UDim2.new(0.5, -3, 1, 0)
+addSukliBtn.BackgroundColor3 = bgRow
+addSukliBtn.Text = "+1 Sukli"
+addSukliBtn.TextColor3 = fgWhite
+addSukliBtn.Font = Enum.Font.Code
+addSukliBtn.TextSize = 12
+addSukliBtn.Parent = sukliRow
+Instance.new("UICorner", addSukliBtn).CornerRadius = UDim.new(0, 5)
+local a1s = Instance.new("UIStroke", addSukliBtn)
+a1s.Color = borderSubtle
+a1s.Thickness = 1
+
+local resetSukliBtn = Instance.new("TextButton")
+resetSukliBtn.Size = UDim2.new(0.5, -3, 1, 0)
+resetSukliBtn.Position = UDim2.new(0.5, 3, 0, 0)
+resetSukliBtn.BackgroundColor3 = Color3.fromRGB(38, 14, 18)
+resetSukliBtn.Text = "Reset Sukli"
+resetSukliBtn.TextColor3 = accentRed
+resetSukliBtn.Font = Enum.Font.Code
+resetSukliBtn.TextSize = 12
+resetSukliBtn.Parent = sukliRow
+Instance.new("UICorner", resetSukliBtn).CornerRadius = UDim.new(0, 5)
+local r1s = Instance.new("UIStroke", resetSukliBtn)
+r1s.Color = accentRed
+r1s.Thickness = 1
+
+addSukliBtn.MouseButton1Click:Connect(function()
+	sukliCount = sukliCount + 1
+	updateSukliLabel()
+end)
+
+resetSukliBtn.MouseButton1Click:Connect(function()
+	sukliCount = 0
+	updateSukliLabel()
+	statusLbl.Text = "Sukli Counter reset to 0"
+end)
+
+local farmLoopsByMode = {
+	["Route Loop"] = {
+		{ name = "Bulacan Terminal (To Malolos)", pos = Vector3.new(-1205.33, 13.08, -3020.24) },
+		{ name = "Malolos Terminal (To Bulacan)", pos = Vector3.new(17599.16, 12.91, -1204.12) },
+		{ name = "Balagtas Terminal (To Bulacan)", pos = Vector3.new(-3847.87, 12.71, 3142.61) },
+		{ name = "Guiguinto Terminal (To Bulacan)", pos = Vector3.new(1009.46, 12.71, 3189.37) },
+	},
+	["Drop-off Loop"] = {
+		{ name = "Bulacan Drop-off", pos = Vector3.new(-1477.34, 12.91, -3459.75) },
+		{ name = "Balagtas Drop-off", pos = Vector3.new(-3893.62, 12.84, 3309.32) },
+		{ name = "Guiguinto Drop-off", pos = Vector3.new(1079.90, 13.89, 3246.87) },
+		{ name = "Malolos Drop-off", pos = Vector3.new(17782.41, 12.91, -1074.10) },
+	},
+	["Store & Gas Loop"] = {
+		{ name = "Bulacan Sari-Sari Store", pos = Vector3.new(-1411.71, 13.86, -3026.21) },
+		{ name = "Bulacan Gas Station", pos = Vector3.new(-593.26, 12.91, -2836.77) },
+		{ name = "Balagtas Sari-Sari Store", pos = Vector3.new(-3744.12, 13.08, 3164.77) },
+		{ name = "Balagtas Gas Station", pos = Vector3.new(-3524.39, 13.81, 3146.65) },
+		{ name = "Guiguinto Sari-Sari Store", pos = Vector3.new(995.06, 12.97, 3195.20) },
+		{ name = "Guiguinto Gas Station", pos = Vector3.new(1078.64, 13.89, 3249.84) },
+		{ name = "Malolos Sari-Sari Store", pos = Vector3.new(17970.17, 12.93, -883.77) },
+		{ name = "Malolos Gas Station", pos = Vector3.new(9525.39, 13.44, -4991.11) },
+	},
 }
 
 task.spawn(function()
 	local idx = 1
 	while task.wait(2.2) do
 		if autoFarmEnabled then
-			local stop = routeStops[idx]
-			teleportToPos(stop.pos, stop.name)
-			idx = (idx % #routeStops) + 1
+			local modeName = farmModes[farmModeIndex]
+			local list = farmLoopsByMode[modeName] or farmLoopsByMode["Route Loop"]
+			if idx > #list then idx = 1 end
+			local stop = list[idx]
+			teleportToPos(stop.pos, "[" .. modeName .. "] " .. stop.name)
+			idx = (idx % #list) + 1
 		end
 	end
 end)
 
-makeSection(farmPage, "Quick Route Jump")
-for _, stop in ipairs(routeStops) do
-	makeBtn(farmPage, stop.name, function()
-		teleportToPos(stop.pos, stop.name)
-	end)
-end
-
--- 2. TELEPORT TAB (SORTED BY AREA)
+-- 2. TELEPORT TAB (BY AREA + TP JEEP + TP TO JEEP)
 local tpPage = tabPages["Teleport"]
-makeSection(tpPage, "By Area")
+makeSection(tpPage, "Jeep Teleport")
+makeBtn(tpPage, "TP Jeep (Bring Jeep to You)", tpJeepToPlayer)
+makeBtn(tpPage, "TP to Jeep (Teleport to Jeep)", tpPlayerToJeep)
 
+makeSection(tpPage, "By Area")
 for _, group in ipairs(AreaTeleports) do
 	local header = Instance.new("TextButton")
 	header.Size = UDim2.new(1, -6, 0, 32)
@@ -916,62 +1348,54 @@ makeInputRow(charPage, "Fly Speed (e.g. 150)", "Set Fly", function(valStr)
 	end
 end)
 
--- 4. UTILITIES TAB (WEAPONS & NPC CHAMS)
+-- 4. UTILITIES TAB (FULL BRIGHT, XRAY, JEEP UNSTICK, ANTI-AFK, JEEP FLY, NPC CHAMS)
 local utilPage = tabPages["Utilities"]
-makeSection(utilPage, "Weapons (Yellow Bullets)")
+makeSection(utilPage, "Visuals & AFK")
 
-makeBtn(utilPage, "Give Desert Eagle", function()
-	buildWeaponTool("Desert Eagle", {
-		handleSize = Vector3.new(0.32, 0.75, 0.25),
-		barrelSize = Vector3.new(0.26, 0.26, 1.15),
-		barrelOffset = CFrame.new(0, 0.22, -0.55),
-		trimSize = Vector3.new(0.28, 0.08, 0.9),
-		trimOffset = CFrame.new(0, 0.34, -0.45),
-		magSize = 8,
-		damage = 36,
-		fireDelay = 0.22,
-		range = 160,
-	})
+makeSimpleToggleBtn(utilPage, function()
+	return "Full Bright: " .. (fullBrightEnabled and "ON" or "OFF")
+end, function()
+	setFullBright(not fullBrightEnabled)
+	statusLbl.Text = "Full Bright: " .. (fullBrightEnabled and "ON" or "OFF")
 end)
 
-makeBtn(utilPage, "Give M4A1", function()
-	buildWeaponTool("M4A1", {
-		handleSize = Vector3.new(0.35, 0.85, 0.3),
-		barrelSize = Vector3.new(0.28, 0.28, 2.2),
-		barrelOffset = CFrame.new(0, 0.24, -1.05),
-		trimSize = Vector3.new(0.3, 0.08, 1.5),
-		trimOffset = CFrame.new(0, 0.36, -0.8),
-		magSize = 30,
-		damage = 20,
-		fireDelay = 0.1,
-		range = 220,
-	})
+makeSimpleToggleBtn(utilPage, function()
+	return "X-Ray: " .. (xrayEnabled and "ON" or "OFF")
+end, function()
+	setXray(not xrayEnabled)
+	statusLbl.Text = "X-Ray: " .. (xrayEnabled and "ON" or "OFF")
 end)
 
-makeBtn(utilPage, "Give Barrett", function()
-	buildWeaponTool("Barrett", {
-		handleSize = Vector3.new(0.38, 0.9, 0.32),
-		barrelSize = Vector3.new(0.3, 0.3, 3.3),
-		barrelOffset = CFrame.new(0, 0.26, -1.6),
-		trimSize = Vector3.new(0.32, 0.09, 2.2),
-		trimOffset = CFrame.new(0, 0.39, -1.25),
-		magSize = 5,
-		damage = 85,
-		fireDelay = 0.65,
-		range = 320,
-	})
+makeSimpleToggleBtn(utilPage, function()
+	return "Anti-AFK: " .. (antiAfkEnabled and "ON" or "OFF")
+end, function()
+	antiAfkEnabled = not antiAfkEnabled
+	statusLbl.Text = "Anti-AFK: " .. (antiAfkEnabled and "ON" or "OFF")
 end)
 
-makeInputRow(utilPage, "Weapon (Desert Eagle / M4A1 / Barrett)", "Set Decal", function(valStr)
-	local cleanId = tostring(valStr or ""):match("%d+")
-	if not cleanId then
-		statusLbl.Text = "Enter a valid numeric Decal ID"
-		return
+makeSection(utilPage, "Jeep Controls")
+makeBtn(utilPage, "Jeep Unstick", unstickJeep)
+
+makeToggleRow(utilPage, "jeepfly", function()
+	return "Jeep Fly: " .. (jeepFlyEnabled and "ON" or "OFF")
+end, function()
+	if not jeepFlyEnabled then
+		startJeepFlight()
+		statusLbl.Text = "Jeep Fly: ON (" .. tostring(jeepFlySpeedVal) .. ")"
+	else
+		stopJeepFlight()
+		statusLbl.Text = "Jeep Fly: OFF"
 	end
-	for wName in pairs(WeaponDecalRefs) do
-		WeaponDecalRefs[wName] = cleanId
+end)
+
+makeInputRow(utilPage, "Jeep Fly Speed (e.g. 120)", "Set Jeep Fly", function(valStr)
+	local n = tonumber(valStr)
+	if n then
+		jeepFlySpeedVal = n
+		statusLbl.Text = "Jeep Fly Speed: " .. tostring(n)
+	else
+		statusLbl.Text = "Invalid jeep fly speed"
 	end
-	statusLbl.Text = "Decal ID set to " .. cleanId .. " for all weapons"
 end)
 
 makeSection(utilPage, "NPC ESP (Chams Only)")
@@ -988,8 +1412,129 @@ end, function()
 	end
 end)
 
--- 5. EXTRAS TAB
+-- 5. EXTRAS TAB (WEAPONS + OVERLAY)
 local extraPage = tabPages["Extras"]
+makeSection(extraPage, "Weapons (Yellow Tracers)")
+
+local weaponSpecs = {
+	{
+		name = "Desert Eagle",
+		cfg = {
+			handleSize = Vector3.new(0.32, 0.75, 0.25),
+			barrelSize = Vector3.new(0.26, 0.26, 1.15),
+			barrelOffset = CFrame.new(0, 0.22, -0.55),
+			trimSize = Vector3.new(0.28, 0.08, 0.9),
+			trimOffset = CFrame.new(0, 0.34, -0.45),
+			magSize = 8,
+			damage = 38,
+			fireDelay = 0.22,
+			range = 160,
+		},
+	},
+	{
+		name = "AWM",
+		cfg = {
+			handleSize = Vector3.new(0.34, 0.85, 0.3),
+			barrelSize = Vector3.new(0.24, 0.24, 3.4),
+			barrelOffset = CFrame.new(0, 0.24, -1.65),
+			trimSize = Vector3.new(0.28, 0.1, 1.6),
+			trimOffset = CFrame.new(0, 0.38, -0.95),
+			magSize = 5,
+			damage = 92,
+			fireDelay = 0.72,
+			range = 360,
+		},
+	},
+	{
+		name = "Barrett",
+		cfg = {
+			handleSize = Vector3.new(0.38, 0.9, 0.32),
+			barrelSize = Vector3.new(0.3, 0.3, 3.5),
+			barrelOffset = CFrame.new(0, 0.26, -1.7),
+			trimSize = Vector3.new(0.32, 0.09, 2.2),
+			trimOffset = CFrame.new(0, 0.39, -1.25),
+			magSize = 5,
+			damage = 98,
+			fireDelay = 0.65,
+			range = 380,
+		},
+	},
+	{
+		name = "M4A1",
+		cfg = {
+			handleSize = Vector3.new(0.35, 0.85, 0.3),
+			barrelSize = Vector3.new(0.28, 0.28, 2.2),
+			barrelOffset = CFrame.new(0, 0.24, -1.05),
+			trimSize = Vector3.new(0.3, 0.08, 1.5),
+			trimOffset = CFrame.new(0, 0.36, -0.8),
+			magSize = 30,
+			damage = 22,
+			fireDelay = 0.1,
+			range = 220,
+		},
+	},
+	{
+		name = "AK47",
+		cfg = {
+			handleSize = Vector3.new(0.36, 0.86, 0.3),
+			barrelSize = Vector3.new(0.28, 0.28, 2.3),
+			barrelOffset = CFrame.new(0, 0.24, -1.1),
+			trimSize = Vector3.new(0.32, 0.09, 1.4),
+			trimOffset = CFrame.new(0, 0.37, -0.75),
+			magSize = 30,
+			damage = 28,
+			fireDelay = 0.12,
+			range = 210,
+		},
+	},
+	{
+		name = "EVO",
+		cfg = {
+			handleSize = Vector3.new(0.3, 0.72, 0.26),
+			barrelSize = Vector3.new(0.24, 0.24, 1.45),
+			barrelOffset = CFrame.new(0, 0.22, -0.7),
+			trimSize = Vector3.new(0.26, 0.08, 1.0),
+			trimOffset = CFrame.new(0, 0.34, -0.55),
+			magSize = 25,
+			damage = 19,
+			fireDelay = 0.08,
+			range = 165,
+		},
+	},
+	{
+		name = "Karambit",
+		cfg = {
+			isMelee = true,
+			isBlade = true,
+			handleSize = Vector3.new(0.22, 0.65, 0.22),
+			barrelSize = Vector3.new(0.14, 0.45, 0.75),
+			barrelOffset = CFrame.new(0, 0.16, -0.45) * CFrame.Angles(math.rad(-25), 0, 0),
+			trimSize = Vector3.new(0.16, 0.08, 0.45),
+			trimOffset = CFrame.new(0, 0.28, -0.35),
+			damage = 48,
+			fireDelay = 0.22,
+			range = 8,
+		},
+	},
+	{
+		name = "Goldfist",
+		cfg = {
+			isMelee = true,
+			isGold = true,
+			handleSize = Vector3.new(0.55, 0.52, 0.55),
+			damage = 65,
+			fireDelay = 0.26,
+			range = 8.5,
+		},
+	},
+}
+
+for _, w in ipairs(weaponSpecs) do
+	makeBtn(extraPage, "Give " .. w.name, function()
+		buildWeaponTool(w.name, w.cfg)
+	end)
+end
+
 makeSection(extraPage, "Position & Overlay")
 makeBtn(extraPage, "Copy Current Position", function()
 	local _, hrp = getCharParts()
@@ -1064,6 +1609,43 @@ renderConn = RunService.RenderStepped:Connect(function()
 		end
 		if bv then
 			bv.Velocity = vel
+		end
+	end
+
+	if jeepFlyEnabled and hum then
+		local jeep, seat = findPlayerJeep()
+		local anchorPart = seat or (jeep and (jeep.PrimaryPart or jeep:FindFirstChildWhichIsA("BasePart")))
+		if jeep and anchorPart then
+			if not jeepBv or not jeepBv.Parent or not jeepBg or not jeepBg.Parent then
+				startJeepFlight()
+			end
+			local cam = workspace.CurrentCamera
+			local moveDir = hum.MoveDirection
+			local vel = Vector3.zero
+			if cam then
+				if moveDir.Magnitude > 0 then
+					local f = moveDir:Dot(cam.CFrame.LookVector)
+					local r = moveDir:Dot(cam.CFrame.RightVector)
+					local dir = (cam.CFrame.LookVector * f + cam.CFrame.RightVector * r)
+					if dir.Magnitude > 0.01 then
+						vel = dir.Unit * jeepFlySpeedVal
+					end
+				end
+				if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+					vel = vel + Vector3.new(0, jeepFlySpeedVal, 0)
+				elseif UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+					vel = vel - Vector3.new(0, jeepFlySpeedVal, 0)
+				end
+				local flatLook = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+				if flatLook.Magnitude > 0.01 then
+					jeepBg.CFrame = CFrame.lookAt(anchorPart.Position, anchorPart.Position + flatLook.Unit)
+				end
+			end
+			if jeepBv then
+				jeepBv.Velocity = vel
+			end
+		else
+			stopJeepFlight()
 		end
 	end
 end)
